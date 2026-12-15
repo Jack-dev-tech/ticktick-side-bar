@@ -1,0 +1,24 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:ticktick side bar}",
+            "name": "Debug TickBar",
+            "target": "TickBar",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug TickBar"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:ticktick side bar}",
+            "name": "Release TickBar",
+            "target": "TickBar",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release TickBar"
+        }
+    ]
+}
