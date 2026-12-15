@@ -132,11 +132,11 @@ final class Store {
 
     var allTasks: [TTTask] { tasksByProject.values.flatMap { $0 } }
 
-    func addTask(title: String, projectId: String) async {
+    func addTask(title: String, projectId: String, due: (date: Date, allDay: Bool)? = nil) async {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let api, !title.isEmpty else { return }
         do {
-            let task = try await api.createTask(title: title, projectId: projectId)
+            let task = try await api.createTask(title: title, projectId: projectId, due: due)
             tasksByProject[projectId, default: []].append(task)
         } catch { handle(error) }
     }
@@ -225,6 +225,26 @@ final class Store {
         }
         for t in tasks where t.parentId.map(ids.contains) != true { add(t, depth: 0) }
         return out
+    }
+
+    /// "Call mum tomorrow at 5pm" → ("Call mum", tomorrow 17:00, timed). No date found → today, all day.
+    nonisolated static func parseQuickAdd(_ text: String, now: Date = Date()) -> (title: String, due: Date, allDay: Bool) {
+        let ns = text as NSString
+        let detector = try! NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue)
+        guard let match = detector.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+              let date = match.date else {
+            return (text.trimmingCharacters(in: .whitespaces), now, true)
+        }
+        let phrase = ns.substring(with: match.range)
+        // NSDataDetector fills in noon for bare days, so only an explicit time makes it timed.
+        let hasTime = phrase.range(of: #"\d\s*(am|pm)|\d:\d\d|noon|midnight"#, options: [.regularExpression, .caseInsensitive]) != nil
+        // Also drop a lead-in word like "on Friday" / "due tomorrow".
+        let before = ns.substring(to: match.range.location) as NSString
+        let lead = before.range(of: #"\b(on|at|by|due)\s*$"#, options: [.regularExpression, .caseInsensitive])
+        let start = lead.location == NSNotFound ? match.range.location : lead.location
+        var title = ns.replacingCharacters(in: NSRange(location: start, length: NSMaxRange(match.range) - start), with: " ")
+        title = title.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        return (title.isEmpty ? phrase : title, date, !hasTime)
     }
 
     /// Weekly habits with BYDAY only show on those days; everything else shows daily.

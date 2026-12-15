@@ -2,26 +2,44 @@ import SwiftUI
 
 struct TodayView: View {
     @Environment(Store.self) private var store
+    @State private var newTitle = ""
+    @State private var adding = false
 
     var body: some View {
         let now = Date()
         let dated = store.allTasks.compactMap { t in Store.bucket(t, now: now).map { (bucket: $0, task: t) } }
         let grouped = Dictionary(grouping: dated, by: \.bucket)
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 6) {
-                if dated.isEmpty && !store.isLoading {
-                    EmptyNote(text: "Nothing due this week. Tasks with a due date in the next 7 days show up here.")
-                }
-                ForEach(Store.Bucket.allCases, id: \.self) { bucket in
-                    if let entries = grouped[bucket] {
-                        SectionHeader(title: title(bucket), count: entries.count,
-                                      tint: bucket == .overdue ? Theme.overdue : Theme.inkSoft)
-                        ForEach(entries.map(\.task).sorted(by: dueOrder)) { TaskRow(task: $0, showProject: true) }
+        VStack(alignment: .leading, spacing: 10) {
+            if let inbox = store.projects.first {
+                AddTaskField(prompt: "Add a task, e.g. \u{201C}Call Sam Friday 3pm\u{201D}", text: $newTitle, adding: adding) { add(to: inbox.id) }
+                    .help("Dates and times are read from the text. No date means today. Goes to \(inbox.name).")
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    if dated.isEmpty && !store.isLoading {
+                        EmptyNote(text: "Nothing due this week. Tasks with a due date in the next 7 days show up here.")
+                    }
+                    ForEach(Store.Bucket.allCases, id: \.self) { bucket in
+                        if let entries = grouped[bucket] {
+                            SectionHeader(title: title(bucket), count: entries.count,
+                                          tint: bucket == .overdue ? Theme.overdue : Theme.inkSoft)
+                            ForEach(entries.map(\.task).sorted(by: dueOrder)) { TaskRow(task: $0, showProject: true) }
+                        }
                     }
                 }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 12)
             }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 12)
+        }
+    }
+
+    private func add(to projectId: String) {
+        let parsed = Store.parseQuickAdd(newTitle)
+        adding = true
+        Task {
+            await store.addTask(title: parsed.title, projectId: projectId, due: (parsed.due, parsed.allDay))
+            adding = false
+            if store.error == nil { newTitle = "" }
         }
     }
 
@@ -55,17 +73,7 @@ struct ListsView: View {
                 .padding(.horizontal, 18)
                 .accessibilityLabel("List: \(project.name)")
 
-                HStack(spacing: 8) {
-                    Image(systemName: adding ? "hourglass" : "plus").foregroundStyle(Theme.inkSoft).frame(width: 15)
-                    TextField("Add a task to \(project.name)", text: $newTitle)
-                        .textFieldStyle(.plain)
-                        .disabled(adding)
-                        .onSubmit { add(to: project.id) }
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 34)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
-                .padding(.horizontal, 10)
+                AddTaskField(prompt: "Add a task to \(project.name)", text: $newTitle, adding: adding) { add(to: project.id) }
 
                 let tasks = store.tasks(in: project.id)
                 ScrollView {
@@ -90,6 +98,27 @@ struct ListsView: View {
             adding = false
             if store.error == nil { newTitle = "" }
         }
+    }
+}
+
+struct AddTaskField: View {
+    let prompt: String
+    @Binding var text: String
+    let adding: Bool
+    let submit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: adding ? "hourglass" : "plus").foregroundStyle(Theme.inkSoft).frame(width: 15)
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .disabled(adding)
+                .onSubmit(submit)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 34)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+        .padding(.horizontal, 10)
     }
 }
 

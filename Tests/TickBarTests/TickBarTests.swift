@@ -149,6 +149,21 @@ final class DateAndBucketTests: XCTestCase {
         XCTAssertEqual(Store.nested(tasks).map(\.id), ["a", "c", "b", "o"])
     }
 
+    func testQuickAddParsesDates() {
+        let now = TTDate.parse("2019-11-13T10:00:00-0800")!
+        let timed = Store.parseQuickAdd("Call Sam tomorrow at 3pm", now: now)
+        XCTAssertEqual(timed.title, "Call Sam")
+        XCTAssertFalse(timed.allDay)
+        XCTAssertEqual(Calendar.current.component(.hour, from: timed.due), 15)
+        let day = Store.parseQuickAdd("Pay rent on Friday", now: now)
+        XCTAssertEqual(day.title, "Pay rent")
+        XCTAssertTrue(day.allDay)
+        let none = Store.parseQuickAdd("Buy milk", now: now)
+        XCTAssertEqual(none.title, "Buy milk")
+        XCTAssertTrue(none.allDay)
+        XCTAssertEqual(none.due, now)
+    }
+
     func testHabitSchedule() {
         XCTAssertTrue(Store.isScheduled(nil, weekday: 2))
         XCTAssertTrue(Store.isScheduled("RRULE:FREQ=DAILY;INTERVAL=1", weekday: 2))

@@ -139,8 +139,14 @@ struct TickTickAPI {
 
     func projectData(_ projectId: String) async throws -> TTProjectData { try await get("project/\(projectId)/data") }
 
-    func createTask(title: String, projectId: String) async throws -> TTTask {
-        try await send("POST", "task", json: ["title": title, "projectId": projectId])
+    func createTask(title: String, projectId: String, due: (date: Date, allDay: Bool)? = nil) async throws -> TTTask {
+        var json: [String: Any] = ["title": title, "projectId": projectId]
+        if let due {
+            let date = TTDate.string(due.allDay ? Calendar.current.startOfDay(for: due.date) : due.date, timeZone: .current)
+            json.merge(["dueDate": date, "startDate": date, "isAllDay": due.allDay,
+                        "timeZone": TimeZone.current.identifier]) { $1 }
+        }
+        return try await send("POST", "task", json: json)
     }
 
     func completeTask(_ task: TTTask) async throws {
