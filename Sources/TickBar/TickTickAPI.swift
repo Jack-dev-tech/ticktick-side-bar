@@ -49,11 +49,12 @@ struct TTFocus: Decodable, Identifiable {
     var pauseDuration: Int?
     var duration: Int64?
 
-    /// Seconds of actual focus.
+    /// Seconds of actual focus. Start/end are unambiguous; `duration`'s unit isn't stated in the docs, so it's only a fallback.
     var focusedSeconds: Int {
-        if let duration { return Int(duration) }
-        guard let s = startTime.flatMap(TTDate.parse), let e = endTime.flatMap(TTDate.parse) else { return 0 }
-        return max(0, Int(e.timeIntervalSince(s)) - (pauseDuration ?? 0))
+        if let s = startTime.flatMap(TTDate.parse), let e = endTime.flatMap(TTDate.parse) {
+            return max(0, Int(e.timeIntervalSince(s)) - (pauseDuration ?? 0))
+        }
+        return Int(duration ?? 0)
     }
 }
 
