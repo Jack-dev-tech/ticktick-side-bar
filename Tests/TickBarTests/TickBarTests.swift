@@ -66,6 +66,30 @@ final class EdgeSwipeRecognizerTests: XCTestCase {
         XCTAssertTrue(r.update([[0.3, 0.5], [0.32, 0.6]], time: 0.15))
     }
 
+    func testCloseSwipeLeftAnywhereWhenOpen() {
+        var r = EdgeSwipeRecognizer()
+        _ = r.update([[0.6, 0.5], [0.62, 0.6]], time: 0, closing: true)
+        XCTAssertTrue(r.isArmed)
+        XCTAssertFalse(r.opens)
+        XCTAssertFalse(r.update([[0.55, 0.5], [0.57, 0.6]], time: 0.05, closing: true))
+        XCTAssertTrue(r.update([[0.4, 0.5], [0.42, 0.6]], time: 0.15, closing: true))
+    }
+
+    func testCloseModeIgnoresRightwardAndVertical() {
+        var r = EdgeSwipeRecognizer()
+        _ = r.update([[0.03, 0.5], [0.05, 0.6]], time: 0, closing: true)
+        XCTAssertFalse(r.update([[0.4, 0.5], [0.42, 0.6]], time: 0.1, closing: true), "the open swipe doesn't close")
+        _ = r.update([], time: 0.2)
+        _ = r.update([[0.5, 0.2], [0.52, 0.3]], time: 0.3, closing: true)
+        XCTAssertFalse(r.update([[0.45, 0.8], [0.47, 0.9]], time: 0.4, closing: true), "a vertical scroll doesn't close")
+    }
+
+    func testOpenSwipeReportsOpening() {
+        var r = EdgeSwipeRecognizer()
+        _ = r.update([[0.03, 0.5], [0.05, 0.6]], time: 0)
+        XCTAssertTrue(r.opens)
+    }
+
     func testRecognizesAgainAfterLift() {
         var r = EdgeSwipeRecognizer()
         XCTAssertEqual(run(&r, from: [0.03, 0.5], to: [0.4, 0.5]), 1)

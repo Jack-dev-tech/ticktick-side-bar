@@ -19,20 +19,37 @@ final class SidePanel: NSPanel {
         isOpaque = false
         hasShadow = true
 
-        let background = NSVisualEffectView()
-        background.material = .sidebar
-        background.blendingMode = .behindWindow
-        background.state = .active
+        // Frosted glass that blurs whatever is behind the panel, clipped to the panel's rounded shape.
+        let glass = NSVisualEffectView()
+        glass.material = .popover
+        glass.blendingMode = .behindWindow
+        glass.state = .active
+        glass.maskImage = Self.roundedMask(radius: Theme.panelRadius)
+
         let host = NSHostingView(rootView: rootView)
+        host.sizingOptions = [] // the controller sets the frame; don't let SwiftUI resize the window
         host.translatesAutoresizingMaskIntoConstraints = false
-        background.addSubview(host)
+        glass.addSubview(host)
         NSLayoutConstraint.activate([
-            host.leadingAnchor.constraint(equalTo: background.leadingAnchor),
-            host.trailingAnchor.constraint(equalTo: background.trailingAnchor),
-            host.topAnchor.constraint(equalTo: background.topAnchor),
-            host.bottomAnchor.constraint(equalTo: background.bottomAnchor),
+            host.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            host.topAnchor.constraint(equalTo: glass.topAnchor),
+            host.bottomAnchor.constraint(equalTo: glass.bottomAnchor),
         ])
-        contentView = background
+        contentView = glass
+    }
+
+    /// A stretchable rounded-rect mask; the window shadow follows its shape.
+    private static func roundedMask(radius: CGFloat) -> NSImage {
+        let edge = radius * 2 + 1
+        let image = NSImage(size: NSSize(width: edge, height: edge), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        return image
     }
 
     override var canBecomeKey: Bool { true }
@@ -42,7 +59,7 @@ final class SidePanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { onCancel?() }
 }
 
-/// Owns the panel and its slide-in/out from the left edge of the screen under the pointer.
+/// Owns the panel and its slide-in/out at the left of the screen under the pointer, inset from the edges.
 @MainActor
 final class SidePanelController {
     private let panel: SidePanel
@@ -60,13 +77,14 @@ final class SidePanelController {
     func show() {
         let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main else { return }
-        let area = screen.visibleFrame
+        let area = screen.visibleFrame.insetBy(dx: Theme.panelInset, dy: Theme.panelInset)
         let shown = NSRect(x: area.minX, y: area.minY, width: SidePanel.width, height: area.height)
-        if !isShown { panel.setFrame(shown.offsetBy(dx: -SidePanel.width, dy: 0), display: false) }
+        if !isShown { panel.setFrame(offscreen(shown, screenLeft: screen.frame.minX), display: false) }
         isShown = true
+        EdgeSwipeMonitor.shared.setPanelOpen(true)
         panel.orderFrontRegardless()
         panel.makeKey()
-        animate(to: shown)
+        animate(to: shown) { [panel] in panel.invalidateShadow() }
         if clickMonitor == nil {
             clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
                 MainActor.assumeIsolated { self?.hide() }
@@ -78,12 +96,18 @@ final class SidePanelController {
     func hide() {
         guard isShown else { return }
         isShown = false
+        EdgeSwipeMonitor.shared.setPanelOpen(false)
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
         clickMonitor = nil
-        animate(to: panel.frame.offsetBy(dx: -SidePanel.width, dy: 0)) { [weak self] in
+        animate(to: offscreen(panel.frame, screenLeft: panel.screen?.frame.minX ?? panel.frame.minX - Theme.panelInset)) { [weak self] in
             guard let self, !self.isShown else { return } // re-opened mid-animation
             self.panel.orderOut(nil)
         }
+    }
+
+    /// Fully past the screen's left edge, shadow included.
+    private func offscreen(_ frame: NSRect, screenLeft: CGFloat) -> NSRect {
+        frame.offsetBy(dx: screenLeft - frame.maxX - 30, dy: 0)
     }
 
     private func animate(to frame: NSRect, completion: (() -> Void)? = nil) {

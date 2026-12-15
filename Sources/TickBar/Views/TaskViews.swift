@@ -8,17 +8,19 @@ struct TodayView: View {
         let dated = store.allTasks.compactMap { t in Store.bucket(t, now: now).map { (bucket: $0, task: t) } }
         let grouped = Dictionary(grouping: dated, by: \.bucket)
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
+            LazyVStack(alignment: .leading, spacing: 6) {
                 if dated.isEmpty && !store.isLoading {
-                    Text("Nothing due in the next 7 days.").foregroundStyle(.secondary).padding(14)
+                    EmptyNote(text: "Nothing due this week. Tasks with a due date in the next 7 days show up here.")
                 }
                 ForEach(Store.Bucket.allCases, id: \.self) { bucket in
                     if let entries = grouped[bucket] {
-                        SectionHeader(title: title(bucket), count: entries.count, tint: bucket == .overdue ? .red : .secondary)
+                        SectionHeader(title: title(bucket), count: entries.count,
+                                      tint: bucket == .overdue ? Theme.overdue : Theme.inkSoft)
                         ForEach(entries.map(\.task).sorted(by: dueOrder)) { TaskRow(task: $0, showProject: true) }
                     }
                 }
             }
+            .padding(.horizontal, 10)
             .padding(.bottom, 12)
         }
     }
@@ -39,60 +41,83 @@ struct ListsView: View {
     @State private var adding = false
 
     var body: some View {
-        @Bindable var ui = ui
-        let projectId = ui.selectedProjectId.flatMap { id in store.projects.first { $0.id == id }?.id } ?? store.projects.first?.id
-        VStack(spacing: 8) {
-            if let projectId {
-                Picker("List", selection: Binding(get: { projectId }, set: { ui.selectedProjectId = $0 })) {
-                    ForEach(store.projects) { p in Text(p.name).tag(p.id) }
+        let project = ui.selectedProjectId.flatMap { id in store.projects.first { $0.id == id } } ?? store.projects.first
+        VStack(alignment: .leading, spacing: 10) {
+            if let project {
+                Menu {
+                    ForEach(store.projects) { p in Button(p.name) { ui.selectedProjectId = p.id } }
+                } label: {
+                    Text(project.name).font(Theme.display(14, .semibold)).lineLimit(1)
                 }
-                .labelsHidden()
+                .menuStyle(.borderlessButton)
+                .tint(Theme.ink)
+                .fixedSize()
+                .padding(.horizontal, 18)
+                .accessibilityLabel("List: \(project.name)")
+
+                HStack(spacing: 8) {
+                    Image(systemName: adding ? "hourglass" : "plus").foregroundStyle(Theme.inkSoft).frame(width: 15)
+                    TextField("Add a task to \(project.name)", text: $newTitle)
+                        .textFieldStyle(.plain)
+                        .disabled(adding)
+                        .onSubmit { add(to: project.id) }
+                }
                 .padding(.horizontal, 12)
+                .frame(height: 34)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
+                .padding(.horizontal, 10)
 
-                TextField("Add a task, press Return", text: $newTitle)
-                    .textFieldStyle(.roundedBorder)
-                    .disabled(adding)
-                    .onSubmit {
-                        let title = newTitle
-                        adding = true
-                        Task {
-                            await store.addTask(title: title, projectId: projectId)
-                            adding = false
-                            newTitle = ""
-                        }
-                    }
-                    .padding(.horizontal, 12)
-
-                let tasks = store.tasks(in: projectId)
+                let tasks = store.tasks(in: project.id)
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        if tasks.isEmpty && !store.isLoading {
-                            Text("No open tasks.").foregroundStyle(.secondary).padding(14)
-                        }
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        if tasks.isEmpty && !store.isLoading { EmptyNote(text: "No open tasks in this list.") }
                         ForEach(tasks) { TaskRow(task: $0, showProject: false) }
                     }
+                    .padding(.horizontal, 10)
                     .padding(.bottom, 12)
                 }
             } else if !store.isLoading {
-                Text("No lists found.").foregroundStyle(.secondary).padding(14)
+                EmptyNote(text: "No lists found. Lists you create in TickTick appear here.")
             }
         }
+    }
+
+    private func add(to projectId: String) {
+        let title = newTitle
+        adding = true
+        Task {
+            await store.addTask(title: title, projectId: projectId)
+            adding = false
+            if store.error == nil { newTitle = "" }
+        }
+    }
+}
+
+struct EmptyNote: View {
+    let text: String
+    var body: some View {
+        Text(text).foregroundStyle(Theme.inkSoft).fixedSize(horizontal: false, vertical: true).padding(8)
     }
 }
 
 struct SectionHeader: View {
     let title: String
-    let count: Int
-    var tint: Color = .secondary
+    let count: String
+    var tint: Color = Theme.inkSoft
+
+    init(title: String, count: Int, tint: Color = Theme.inkSoft) { self.init(title: title, count: "\(count)", tint: tint) }
+    init(title: String, count: String, tint: Color = Theme.inkSoft) { self.title = title; self.count = count; self.tint = tint }
 
     var body: some View {
-        HStack {
-            Text(title).font(.subheadline.bold()).foregroundStyle(tint)
-            Text("\(count)").font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: 8) {
+            Eyebrow(text: title, color: tint)
+            Text(count).font(Theme.mono(10)).foregroundStyle(Theme.inkSoft)
+            Rectangle().fill(Theme.rule).frame(height: 1)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 10)
+        .padding(.horizontal, 8)
+        .padding(.top, 12)
         .padding(.bottom, 2)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -106,35 +131,37 @@ struct TaskRow: View {
 
     private var isCompleting: Bool { store.undoable.contains(task.id) || store.committing.contains(task.id) }
     private var items: [TTChecklistItem] { (task.items ?? []).sorted { ($0.sortOrder ?? 0) < ($1.sortOrder ?? 0) } }
+    private var title: String { task.title?.isEmpty == false ? task.title! : "Untitled" }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .top, spacing: 10) {
                 Button { if !isCompleting { store.complete(task) } } label: {
-                    Image(systemName: isCompleting ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(priorityColor)
-                        .imageScale(.large)
+                    TaskBox(done: isCompleting, color: Theme.priority(task.priority))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(isCompleting ? "Completing \(task.title ?? "task")" : "Complete \(task.title ?? "task")")
+                .padding(.top, 1)
+                .accessibilityLabel(isCompleting ? "Completing \(title)" : "Complete \(title)")
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(task.title?.isEmpty == false ? task.title! : "Untitled")
-                        .strikethrough(isCompleting)
-                        .foregroundStyle(isCompleting ? .secondary : .primary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(Theme.body)
+                        .strikethrough(isCompleting, color: Theme.inkSoft)
+                        .foregroundStyle(isCompleting ? Theme.inkSoft : Theme.ink)
                         .lineLimit(3)
-                    subtitle
+                    meta
                 }
                 Spacer(minLength: 4)
                 if store.undoable.contains(task.id) {
-                    Button("Undo") { store.undoComplete(task) }.controlSize(.small)
+                    Button("Undo") { store.undoComplete(task) }
+                        .buttonStyle(AccentButtonStyle(compact: true))
                 } else if !items.isEmpty {
                     Button { expanded.toggle() } label: {
-                        HStack(spacing: 2) {
-                            Text("\(items.filter(\.isDone).count)/\(items.count)").font(.caption)
-                            Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption)
+                        HStack(spacing: 3) {
+                            Text("\(items.filter(\.isDone).count)/\(items.count)").font(Theme.mono(10))
+                            Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
                         }
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.inkSoft)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(expanded ? "Hide checklist" : "Show checklist")
@@ -143,52 +170,50 @@ struct TaskRow: View {
             if expanded {
                 ForEach(items) { item in
                     Button { Task { await store.toggleChecklistItem(task: task, item: item) } } label: {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Image(systemName: item.isDone ? "checkmark.square.fill" : "square").foregroundStyle(.secondary)
-                            Text(item.title ?? "").strikethrough(item.isDone).foregroundStyle(item.isDone ? .secondary : .primary)
+                        HStack(alignment: .top, spacing: 8) {
+                            TaskBox(done: item.isDone, color: Theme.inkSoft, size: 12)
+                                .padding(.top, 2)
+                            Text(item.title ?? "")
+                                .strikethrough(item.isDone, color: Theme.inkSoft)
+                                .foregroundStyle(item.isDone ? Theme.inkSoft : Theme.ink)
                         }
                     }
                     .buttonStyle(.plain)
-                    .padding(.leading, 28)
+                    .padding(.leading, 26)
+                    .accessibilityLabel("\(item.isDone ? "Reopen" : "Complete") checklist item \(item.title ?? "")")
                 }
             }
         }
-        .padding(.vertical, 5)
-        .padding(.leading, task.parentId == nil ? 14 : 34)
-        .padding(.trailing, 14)
+        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+        .padding(.leading, task.parentId == nil ? 0 : 22)
         .contentShape(Rectangle())
         .contextMenu {
             Button("Focus on this") {
-                pomodoro.linkedTask = (task.id, task.title ?? "Untitled")
+                pomodoro.linkedTask = (task.id, title)
+                ui.showSettings = false
                 ui.tab = .focus
             }
         }
     }
 
-    @ViewBuilder private var subtitle: some View {
+    @ViewBuilder private var meta: some View {
         let due = Self.dueText(task)
         let project = showProject ? store.projects.first { $0.id == task.projectId } : nil
         if due != nil || project != nil {
-            HStack(spacing: 6) {
-                if let due { Text(due.text).foregroundStyle(due.overdue ? .red : .secondary) }
+            HStack(spacing: 8) {
+                if let due { Text(due.text).foregroundStyle(due.overdue ? Theme.overdue : Theme.inkSoft) }
                 if let project {
-                    HStack(spacing: 3) {
-                        Circle().fill(Color(hex: project.color) ?? .secondary).frame(width: 6, height: 6)
-                        Text(project.name)
+                    HStack(spacing: 4) {
+                        Circle().fill(Color(hex: project.color) ?? Theme.inkSoft).frame(width: 5, height: 5)
+                        Text(project.name).lineLimit(1)
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.inkSoft)
                 }
             }
-            .font(.caption)
-        }
-    }
-
-    private var priorityColor: Color {
-        switch task.priority ?? 0 {
-        case 5: .red
-        case 3: .orange
-        case 1: .blue
-        default: .secondary
+            .font(Theme.mono(10.5))
         }
     }
 
@@ -206,5 +231,22 @@ struct TaskRow: View {
         let text = allDay ? day : "\(day) \(date.formatted(date: .omitted, time: .shortened))"
         let overdue = Store.bucket(task, now: now, calendar: calendar) == .overdue
         return (text, overdue)
+    }
+}
+
+/// Rounded-square checkbox for one-off items (habits use circles, since they repeat).
+struct TaskBox: View {
+    let done: Bool
+    let color: Color
+    var size: CGFloat = 15
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.27)
+            .strokeBorder(done ? Theme.done : color, lineWidth: 1.5)
+            .background(RoundedRectangle(cornerRadius: size * 0.27).fill(done ? Theme.done : .clear))
+            .overlay {
+                if done { Image(systemName: "checkmark").font(.system(size: size * 0.6, weight: .bold)).foregroundStyle(.white) }
+            }
+            .frame(width: size, height: size)
     }
 }

@@ -41,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let monitor = EdgeSwipeMonitor.shared
-        monitor.onSwipe = { [weak self] in self?.panel.toggle() }
+        monitor.onSwipe = { [weak self] open in open ? self?.panel.show() : self?.panel.hide() }
         if monitor.start() <= 0 {
             NSLog("TickBar: no multitouch trackpad found; use the menu bar icon to open the sidebar")
         }

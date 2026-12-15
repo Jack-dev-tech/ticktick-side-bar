@@ -3,23 +3,29 @@ import ApplicationServices
 import CMultitouch
 import os
 
-/// Recognizes a two-finger swipe to the right that starts at the left edge of the trackpad.
+/// Recognizes the open gesture (two fingers swiping right from the left edge of the trackpad)
+/// and, while the sidebar is open, the close gesture (two fingers swiping left, anywhere).
 /// Pure state machine: fed one frame of finger positions (normalized 0...1) at a time.
 struct EdgeSwipeRecognizer {
-    static let edge: Float = 0.10         // both fingers must land in the leftmost 10% of the pad
-    static let minDistance: Float = 0.15  // then travel right at least 15% of the pad width
+    static let edge: Float = 0.10         // to open, both fingers must land in the leftmost 10% of the pad
+    static let minDistance: Float = 0.15  // then travel at least 15% of the pad width
     static let maxDuration = 0.6          // within this many seconds
 
     private var start: SIMD2<Float>?
     private var startTime = 0.0
+    private var direction: Float = 1      // +1 open (rightward), -1 close (leftward); fixed when fingers land
     private var rejected = false
     private(set) var fired = false
 
-    /// From two fingers landing on the edge until they lift, unless the movement turned into something else.
+    /// From two fingers landing until they lift, unless the movement turned into something else.
     var isArmed: Bool { start != nil && !rejected }
 
+    /// Whether the current gesture is the open swipe (false: the close swipe).
+    var opens: Bool { direction > 0 }
+
     /// Returns true exactly once per gesture, on the frame it is recognized.
-    mutating func update(_ points: [SIMD2<Float>], time: Double) -> Bool {
+    /// `closing` (sidebar open) looks for the close swipe instead of the open one.
+    mutating func update(_ points: [SIMD2<Float>], time: Double, closing: Bool = false) -> Bool {
         if points.isEmpty { self = EdgeSwipeRecognizer(); return false }
         if rejected || fired { return false }
         if points.count > 2 { rejected = true; return false }
@@ -29,10 +35,16 @@ struct EdgeSwipeRecognizer {
         }
         let center = (points[0] + points[1]) / 2
         guard let start else {
-            if points.allSatisfy({ $0.x < Self.edge }) { self.start = center; startTime = time } else { rejected = true }
+            if closing || points.allSatisfy({ $0.x < Self.edge }) {
+                self.start = center
+                startTime = time
+                direction = closing ? -1 : 1
+            } else {
+                rejected = true
+            }
             return false
         }
-        let dx = center.x - start.x, dy = abs(center.y - start.y)
+        let dx = (center.x - start.x) * direction, dy = abs(center.y - start.y)
         if time - startTime > Self.maxDuration || dx < -0.05 || (dy > 0.08 && dy > dx) {
             rejected = true
             return false
@@ -46,18 +58,19 @@ struct EdgeSwipeRecognizer {
 }
 
 /// Feeds raw trackpad touches into the recognizer and, with Accessibility permission,
-/// swallows the scroll events of that gesture so browsers don't also "swipe back".
+/// swallows the scroll events of those gestures so browsers don't also go Back or Forward.
 final class EdgeSwipeMonitor {
     static let shared = EdgeSwipeMonitor()
 
     enum Suppression { case none, horizontal, all }
 
-    /// Called on the main thread when the gesture is recognized.
-    var onSwipe: (() -> Void)?
+    /// Called on the main thread when a gesture is recognized: true = open, false = close.
+    var onSwipe: ((_ open: Bool) -> Void)?
 
     private struct State {
         var recognizer = EdgeSwipeRecognizer()
         var suppressUntil = 0.0
+        var panelOpen = false
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
     private var tap: CFMachPort? // main thread only
@@ -69,17 +82,20 @@ final class EdgeSwipeMonitor {
 
     func stop() { TBMultitouchStop() }
 
+    /// While the sidebar is open, a two-finger swipe left anywhere closes it.
+    func setPanelOpen(_ open: Bool) { state.withLock { $0.panelOpen = open } }
+
     fileprivate func handle(_ points: [SIMD2<Float>]) {
         if debug { print("touches:", points.map { String(format: "(%.2f, %.2f)", $0.x, $0.y) }) }
         let now = ProcessInfo.processInfo.systemUptime
-        let fired = state.withLock { s -> Bool in
+        let (fired, open) = state.withLock { s -> (Bool, Bool) in
             let hadFired = s.recognizer.fired
-            let fired = s.recognizer.update(points, time: now)
+            let fired = s.recognizer.update(points, time: now, closing: s.panelOpen)
             // Momentum scroll events keep coming briefly after the fingers lift.
             if points.isEmpty && hadFired { s.suppressUntil = now + 0.5 }
-            return fired
+            return (fired, s.recognizer.opens)
         }
-        if fired { DispatchQueue.main.async { self.onSwipe?() } }
+        if fired { DispatchQueue.main.async { self.onSwipe?(open) } }
     }
 
     fileprivate var suppression: Suppression {

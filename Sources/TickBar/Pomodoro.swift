@@ -6,7 +6,7 @@ import UserNotifications
 /// focus session is uploaded as a focus record instead.
 @Observable @MainActor
 final class Pomodoro {
-    enum Phase: String { case focus = "Focus", shortBreak = "Short break", longBreak = "Long break" }
+    enum Phase: String { case focus = "Focus session", shortBreak = "Short break", longBreak = "Long break" }
 
     private(set) var phase: Phase = .focus
     private(set) var isRunning = false
@@ -150,8 +150,8 @@ final class Pomodoro {
 
     private func notify(_ finished: Phase) {
         NSSound(named: "Glass")?.play()
-        // UNUserNotificationCenter crashes outside an app bundle (e.g. `swift run`).
-        guard Bundle.main.bundleIdentifier != nil else { return }
+        // UNUserNotificationCenter crashes outside an .app bundle (e.g. `swift run`, tests).
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         let content = UNMutableNotificationContent()
         content.title = finished == .focus ? "Focus session done" : "Break's over"
         content.body = finished == .focus ? "Time for a \(phase == .longBreak ? "long" : "short") break." : "Ready for the next focus session?"
@@ -159,7 +159,7 @@ final class Pomodoro {
     }
 
     private func requestNotificationPermission() {
-        guard Bundle.main.bundleIdentifier != nil else { return }
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 }
