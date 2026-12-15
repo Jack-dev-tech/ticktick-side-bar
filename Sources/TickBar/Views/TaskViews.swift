@@ -277,5 +277,7 @@ struct TaskBox: View {
                 if done { Image(systemName: "checkmark").font(.system(size: size * 0.6, weight: .bold)).foregroundStyle(.white) }
             }
             .frame(width: size, height: size)
+            // The clear interior isn't hit-testable, so without this only the 1.5 pt border takes clicks.
+            .contentShape(Rectangle().inset(by: -5))
     }
 }
